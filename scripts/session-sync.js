@@ -12,6 +12,9 @@ const identityKeys = new Set(['sessionId', 'conversationId', 'ownerConversationI
 const SKIP_LOCAL_DIR = /^workspace\/sessions\/[^/]+\/(?:modify_backup|\.modify_backup_meta)$/;
 const SYNC_BACKUP_DIR = /^sync-[A-Za-z0-9_-]+$/;
 const DEFAULT_SYNC_BACKUP_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+// recovery-needed 备份用于崩溃回滚，但不能永久保留：历史遗留会让数据目录无限膨胀。
+// 超过此期限仍未被恢复的备份视为僵尸，与普通崩溃残留一起清理。
+const DEFAULT_RECOVERY_BACKUP_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 const RUNTIME_IDENTITY_REPAIR = Symbol('runtime-identity-repair');
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
@@ -786,13 +789,15 @@ async function removeSyncBackupAsync(backup) {
 }
 
 // Successful and fully rolled-back syncs have no remaining reader for their
-// snapshots. Keep only recovery-needed backups, and age out crash leftovers
-// when the daemon starts so old versions cannot grow the data directory forever.
+// snapshots. Keep recent recovery-needed backups for crash rollback, but age out
+// stale ones along with crashed leftovers so the data directory cannot grow forever.
 function pruneSyncBackups(backupRoot, options = {}) {
   const now = Number.isFinite(options.now) ? options.now : Date.now();
   const maxAgeMs = Number.isFinite(options.maxAgeMs) && options.maxAgeMs >= 0
     ? options.maxAgeMs : DEFAULT_SYNC_BACKUP_MAX_AGE_MS;
-  const result = { removed: 0, retainedRecovery: 0 };
+  const recoveryMaxAgeMs = Number.isFinite(options.recoveryMaxAgeMs) && options.recoveryMaxAgeMs >= 0
+    ? options.recoveryMaxAgeMs : DEFAULT_RECOVERY_BACKUP_MAX_AGE_MS;
+  const result = { removed: 0, retainedRecovery: 0, removedRecovery: 0 };
   let entries;
   try { entries = fs.readdirSync(backupRoot, { withFileTypes: true }); }
   catch (_) { return result; }
@@ -804,13 +809,13 @@ function pruneSyncBackups(backupRoot, options = {}) {
       const journal = JSON.parse(fs.readFileSync(path.join(backup, 'journal.json'), 'utf8'));
       status = typeof journal.status === 'string' ? journal.status : '';
     } catch (_) {}
-    if (status === 'recovery-needed') { result.retainedRecovery++; continue; }
     let ageMs = 0;
     try { ageMs = Math.max(0, now - fs.statSync(backup).mtimeMs); } catch (_) { continue; }
-    const remove = status === 'committed' || status === 'rolled-back' ||
+    if (status === 'recovery-needed' && ageMs < recoveryMaxAgeMs) { result.retainedRecovery++; continue; }
+    const remove = status === 'committed' || status === 'rolled-back' || status === 'recovery-needed' ||
       (ageMs >= maxAgeMs && (status === 'prepared' || !status));
     if (!remove) continue;
-    try { fs.rmSync(backup, { recursive: true, force: true }); result.removed++; } catch (_) {}
+    try { fs.rmSync(backup, { recursive: true, force: true }); result.removed++; if (status === 'recovery-needed') result.removedRecovery++; } catch (_) {}
   }
   return result;
 }

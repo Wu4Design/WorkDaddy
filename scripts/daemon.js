@@ -17544,7 +17544,7 @@ if (!acquireDaemonLock()) process.exit(0);
 startClientRunningMonitor();
 const sessionBackupCleanup = sessionSync.pruneSyncBackups(path.join(DATA_DIR, 'session-sync-backups'));
 if (sessionBackupCleanup.removed || sessionBackupCleanup.retainedRecovery) {
-  log(`[session-sync-backups] 启动清理 ${sessionBackupCleanup.removed} 个无用备份，保留 ${sessionBackupCleanup.retainedRecovery} 个 recovery-needed 备份`);
+  log(`[session-sync-backups] 启动清理 ${sessionBackupCleanup.removed} 个无用备份（其中过期 recovery ${sessionBackupCleanup.removedRecovery || 0}），保留 ${sessionBackupCleanup.retainedRecovery} 个 recovery-needed 备份`);
 }
 ensureAgentBridge(DATA_DIR, { profileId: PROFILE.id });
 const automationAgentInboxTimer = setInterval(() => {

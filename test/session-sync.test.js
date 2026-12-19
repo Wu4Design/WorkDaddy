@@ -396,7 +396,7 @@ test('rollback backup contains only target files changed by the sync', async t =
 test('backup pruning removes completed and stale crash journals but keeps recovery-needed data', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-sync-prune-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const now = 10_000_000;
+  const now = Date.now();
   const make = (name, status, age) => {
     const dir = path.join(root, name); fs.mkdirSync(dir, { recursive: true });
     if (status !== null) fs.writeFileSync(path.join(dir, 'journal.json'), JSON.stringify({ status }));
@@ -406,13 +406,31 @@ test('backup pruning removes completed and stale crash journals but keeps recove
   make('sync-rolled-back', 'rolled-back', 0);
   make('sync-prepared-old', 'prepared', 31 * 24 * 60 * 60 * 1000);
   make('sync-prepared-new', 'prepared', 1_000);
-  make('sync-recovery', 'recovery-needed', 365 * 24 * 60 * 60 * 1000);
+  make('sync-recovery-fresh', 'recovery-needed', 1_000);
   make('sync-malformed-old', null, 31 * 24 * 60 * 60 * 1000);
   const result = pruneSyncBackups(root, { now, maxAgeMs: 30 * 24 * 60 * 60 * 1000 });
   assert.equal(result.removed, 4);
   assert.equal(result.retainedRecovery, 1);
   assert.equal(fs.existsSync(path.join(root, 'sync-prepared-new')), true);
-  assert.equal(fs.existsSync(path.join(root, 'sync-recovery')), true);
+  assert.equal(fs.existsSync(path.join(root, 'sync-recovery-fresh')), true);
+});
+
+test('backup pruning ages out stale recovery-needed backups', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-sync-prune-recovery-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const now = Date.now();
+  const make = (name, age) => {
+    const dir = path.join(root, name); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'journal.json'), JSON.stringify({ status: 'recovery-needed' }));
+    fs.utimesSync(dir, new Date(now - age), new Date(now - age));
+  };
+  make('sync-recovery-fresh', 60 * 24 * 60 * 60 * 1000);
+  make('sync-recovery-stale', 120 * 24 * 60 * 60 * 1000);
+  const result = pruneSyncBackups(root, { now, maxAgeMs: 30 * 24 * 60 * 60 * 1000 });
+  assert.equal(result.retainedRecovery, 1);
+  assert.equal(result.removedRecovery, 1);
+  assert.equal(fs.existsSync(path.join(root, 'sync-recovery-fresh')), true);
+  assert.equal(fs.existsSync(path.join(root, 'sync-recovery-stale')), false);
 });
 
 test('backup inspection reports bytes and recovery-needed count without reading payloads', t => {

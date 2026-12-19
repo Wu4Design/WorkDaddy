@@ -60,7 +60,8 @@ test('cleanup completes for a single directory tree larger than the panel scan b
   }
   for (const file of files) fs.utimesSync(file, old, old);
   fs.utimesSync(root, old, old);
-  const inspected = await f.inspect();
+  // 显式传入小预算验证 incomplete 语义，避免与默认上限调整耦合。
+  const inspected = await inspectClientTemp(f.dir, f.profile, 'win32', { maxEntries: 1000, timeoutMs: 5000 });
   assert.equal(inspected.incomplete, true, 'panel inspection budget must report incomplete');
   f.request(true);
   const result = await f.run();

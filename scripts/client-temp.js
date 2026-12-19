@@ -5,8 +5,10 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { replaceFileWithRetry } = require('./atomic-file-write');
 const RETENTION_DAYS = 7;
-const MAX_ENTRIES = 30000;
-const SCAN_TIMEOUT_MS = 10000;
+// 面板统计需覆盖大型临时目录（实测 15 万条目 / 11GB）。上限过低会让返回显示
+// incomplete=true 且字节数严重偏低，误导用户以为目录很小。清理阶段仍不受此上限限制。
+const MAX_ENTRIES = 250000;
+const SCAN_TIMEOUT_MS = 30000;
 const CLEANUP_TIMEOUT_MS = 10 * 60 * 1000;
 
 function supported(profile, platform) {
@@ -114,11 +116,11 @@ async function scan(locations, cutoff, options = {}) {
   return result;
 }
 
-async function inspectClientTemp(dataDir, profile, platform = process.platform) {
+async function inspectClientTemp(dataDir, profile, platform = process.platform, options = {}) {
   if (!supported(profile, platform)) return { supported: false };
   const locations = paths(dataDir, profile);
   const state = readState(locations.state);
-  const { entries, ...sizes } = await scan(locations, (state.pending ? state.requestedAt : Date.now()) - RETENTION_DAYS * 86400000);
+  const { entries, ...sizes } = await scan(locations, (state.pending ? state.requestedAt : Date.now()) - RETENTION_DAYS * 86400000, options);
   return { supported: true, retentionDays: RETENTION_DAYS, pending: state.pending, lastResult: state.lastResult || null, ...sizes };
 }
 
